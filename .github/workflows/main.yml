@@ -1,0 +1,60 @@
+name: Build lvgl_micropython for ESP32-S3 (Docker)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Use Espressif's image with toolchains preinstalled (very reliable)
+    container:
+      image: espressif/idf:release-v5.2
+
+    steps:
+      - name: Checkout kdschlosser fork with submodules
+        uses: actions/checkout@v4
+        with:
+          repository: lvgl-micropython/lvgl_micropython
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Sanity checks (print layout)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python3 --version || true
+          idf.py --version || true
+          ls -la
+          test -f make.py || (echo "make.py missing in repo root" && exit 10)
+
+      - name: Export ESP-IDF & build cross-compiler
+        shell: bash
+        run: |
+          set -euxo pipefail
+          source /opt/esp/idf/export.sh
+          # mpy-cross is required by the build; build it first
+          python3 make.py -C mpy-cross
+
+      - name: Build ESP32 submodules
+        shell: bash
+        run: |
+          set -euxo pipefail
+          source /opt/esp/idf/export.sh
+          python3 make.py -C ports/esp32 submodules
+
+      - name: Build firmware (ESP32_GENERIC_S3)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          source /opt/esp/idf/export.sh
+          python3 make.py esp32 BOARD=ESP32_GENERIC_S3
+          ls -la ports/esp32 || true
+          ls -la ports/esp32/build-ESP32_GENERIC_S3 || (echo "Build dir missing; build failed" && exit 20)
+          test -f ports/esp32/build-ESP32_GENERIC_S3/firmware.bin || (echo "firmware.bin not found" && exit 21)
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: ports/esp32/build-ESP32_GENERIC_S3/firmware.bin
+          if-no-files-found: error
